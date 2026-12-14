@@ -150,3 +150,27 @@ jobs:
         with:
           name: Marble-6.6.${{ github.event.inputs.kernel_sublevel }}-KSUN-SUSFS2.4-AK3
           path: Marble-6.6.${{ github.event.inputs.kernel_sublevel }}-KSUN-SUSFS2.4-AK3.zip
+
+      - name: Send AnyKernel3 to Telegram
+        if: success()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
+            echo "Secrets Telegram belum diatur, melewati upload."
+            exit 0
+          fi
+          ZIP_FILE="Marble-6.6.${{ github.event.inputs.kernel_sublevel }}-KSUN-SUSFS2.4-AK3.zip"
+          CAPTION=$(cat << 'CAP'
+🚀 <b>MARBLE GKI 6.6.${{ github.event.inputs.kernel_sublevel }} — KSUN + SUSFS v2.4.0</b>
+📱 <b>Target:</b> POCO F5 (<code>marble</code>) | GKI <code>android15-6.6</code>
+⚙️ <b>Core:</b> KernelSU-Next (<code>dev-susfs</code>) + SUSFS v2.4.0 Built-In
+⚡ <b>Tweaks:</b> TCP BBR + FQ + CAKE, Kyber & MQ-Deadline, LZ4/LZ4HC, Low-Latency WQ
+
+⚠️ <b>Wajib Sebelum & Sesudah Flash:</b>
+1. Backup partisi <code>boot_a</code> / <code>boot_b</code> terlebih dahulu.
+2. Matikan <b>Load SUSFS LKM</b> (Unload & OFF) di KSUN Manager sebelum aktifkan <code>.BRENE</code>.
+CAP
+)
+          curl -fSs -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument"             -F "chat_id=${TELEGRAM_CHAT_ID}"             -F "document=@${ZIP_FILE}"             -F "parse_mode=HTML"             -F "caption=${CAPTION}"

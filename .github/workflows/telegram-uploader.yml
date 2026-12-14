@@ -1,0 +1,48 @@
+name: Upload Marble Artifact to Telegram
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run ID dari Build Marble GKI 6.6 yang sudah sukses'
+        required: true
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Artifact from Run ID
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ github.event.inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: downloaded_artifacts
+
+      - name: Push ZIP to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          ZIP_FILE=$(find downloaded_artifacts -type f -name "*.zip" | head -n 1)
+          if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
+            echo "File ZIP tidak ditemukan di downloaded_artifacts"
+            ls -laR downloaded_artifacts
+            exit 1
+          fi
+          FILE_NAME=$(basename "$ZIP_FILE")
+          CAPTION=$(cat << CAP
+🚀 <b>${FILE_NAME}</b>
+📱 <b>Device:</b> POCO F5 (<code>marble</code>) | GKI <code>android15-6.6</code>
+⚙️ <b>Core:</b> KernelSU-Next (<code>dev-susfs</code>) + SUSFS v2.4.0 Built-In
+⚡ <b>Tweaks:</b> TCP BBR + FQ + CAKE, Kyber & MQ-Deadline, LZ4/LZ4HC, Low-Latency WQ
+
+⚠️ <b>Wajib Sebelum & Sesudah Flash:</b>
+1. Backup partisi <code>boot_a</code> / <code>boot_b</code> terlebih dahulu.
+2. Matikan <b>Load SUSFS LKM</b> (Unload & OFF) di KSUN Manager sebelum aktifkan <code>.BRENE</code>.
+CAP
+)
+          curl -fSs -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
+            -F "chat_id=${TELEGRAM_CHAT_ID}" \
+            -F "document=@${ZIP_FILE}" \
+            -F "parse_mode=HTML" \
+            -F "caption=${CAPTION}"
