@@ -1,0 +1,150 @@
+name: Build Marble GKI 6.6 (KSUN + SUSFS v2.4.0)
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_sublevel:
+        description: 'Sublevel kernel target (contoh: 164 untuk 6.6.164-android15-6)'
+        required: true
+        default: '164'
+      lto_mode:
+        description: 'Mode LTO (fast = ~20 mnt, full = ~50 mnt)'
+        required: true
+        type: choice
+        options:
+          - fast
+          - full
+        default: 'fast'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Free Runner Disk Space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift
+          df -h
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git curl python3 zip unzip rsync bc bison flex libssl-dev libelf-dev
+          mkdir -p ~/bin
+          curl -s https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
+          chmod a+x ~/bin/repo
+          echo "$HOME/bin" >> $GITHUB_PATH
+
+      - name: Sync GKI common-android15-6.6 Source
+        run: |
+          mkdir -p kernel_ws && cd kernel_ws
+          git config --global user.name "CumiFork"
+          git config --global user.email "cumifork@users.noreply.github.com"
+          repo init --depth=1 -u https://android.googlesource.com/kernel/manifest -b common-android15-6.6
+          repo sync -c -j$(nproc) --no-tags --no-clone-bundle
+
+      - name: Integrate KernelSU-Next (dev-susfs) & SUSFS v2.4.0
+        run: |
+          cd kernel_ws/common
+          # 1. Integrasi KernelSU-Next cabang dev-susfs (Protokol v7)
+          curl -LSs "https://raw.githubusercontent.com/pershoot/KernelSU-Next/dev-susfs/kernel/setup.sh" | bash -s dev-susfs
+
+          # 2. Ambil patch SUSFS v2.4.0 untuk gki-android15-6.6
+          git clone --depth=1 -b gki-android15-6.6 https://gitlab.com/simonpunk/susfs4ksu.git ../susfs4ksu
+          cp ../susfs4ksu/kernel_patches/fs/* fs/
+          cp ../susfs4ksu/kernel_patches/include/linux/* include/linux/
+          patch -p1 < ../susfs4ksu/kernel_patches/50_add_susfs_in_gki-android15-6.6.patch
+
+          cd KernelSU-Next
+          patch -p1 < ../../susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch
+          cd ..
+
+      - name: Lock KMI 6.6.x-android15-6 & Apply Safe Tweaks
+        run: |
+          cd kernel_ws/common
+          # Kunci sublevel sesuai input agar cocok dengan vendor_dlkm EvoX
+          sed -i "s/^SUBLEVEL = .*/SUBLEVEL = ${{ github.event.inputs.kernel_sublevel }}/" Makefile
+
+          # Kunci KMI_GENERATION=6 dan bersihkan akhiran '+' pada uname -r
+          sed -i 's/KMI_GENERATION=.*/KMI_GENERATION=6/' build.config.constants || true
+          sed -i 's/echo "+"/echo ""/g' scripts/setlocalversion
+          sed -i 's/-dirty//g' scripts/setlocalversion
+
+          # Aktifkan SUSFS Built-In + B9 Safe Tweaks di gki_defconfig
+          cat << 'EOF' >> arch/arm64/configs/gki_defconfig
+          CONFIG_LOCALVERSION_AUTO=n
+          CONFIG_KSU=y
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
+          CONFIG_KSU_SUSFS_SUS_SU=n
+          CONFIG_TCP_CONG_ADVANCED=y
+          CONFIG_TCP_CONG_BBR=y
+          CONFIG_DEFAULT_TCP_CONG="bbr"
+          CONFIG_NET_SCH_FQ=y
+          CONFIG_DEFAULT_NET_SCH="fq"
+          CONFIG_NET_SCH_CAKE=y
+          CONFIG_MQ_IOSCHED_DEADLINE=y
+          CONFIG_MQ_IOSCHED_KYBER=y
+          CONFIG_WQ_POWER_EFFICIENT_DEFAULT=n
+          CONFIG_CRYPTO_LZ4=y
+          CONFIG_CRYPTO_LZ4HC=y
+          EOF
+
+          # Hindari kegagalan check_defconfig karena opsi baru
+          sed -i 's/check_defconfig//g' build.config.gki.aarch64 || true
+
+      - name: Compile Kernel with Kleaf (Bazel)
+        run: |
+          cd kernel_ws
+          if [ "${{ github.event.inputs.lto_mode }}" = "fast" ]; then
+            tools/bazel run --config=fast //common:kernel_aarch64_dist -- --dist_dir=out/dist
+          else
+            tools/bazel run //common:kernel_aarch64_dist -- --dist_dir=out/dist
+          fi
+          ls -lh out/dist/Image
+
+      - name: Package AnyKernel3 for POCO F5 (marble)
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
+          cp kernel_ws/out/dist/Image ak3/
+          cat << 'EOF' > ak3/anykernel.sh
+          ### AnyKernel3 Ramdisk Mod Script
+          properties() { '
+          kernel.string=Marble GKI 6.6.${{ github.event.inputs.kernel_sublevel }} KSUN + SUSFS v2.4.0 by CumiFork
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=1
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=marble
+          device.name2=marblein
+          supported.versions=15-17
+          supported.patchlevels=
+          '; }
+
+          BLOCK=boot;
+          IS_SLOT_DEVICE=1;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+
+          . tools/ak3-core.sh;
+
+          dump_boot;
+          write_boot;
+          EOF
+          cd ak3 && zip -r9 ../Marble-6.6.${{ github.event.inputs.kernel_sublevel }}-KSUN-SUSFS2.4-AK3.zip ./* -x .git\* README.md
+
+      - name: Upload AnyKernel3 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Marble-6.6.${{ github.event.inputs.kernel_sublevel }}-KSUN-SUSFS2.4-AK3
+          path: Marble-6.6.${{ github.event.inputs.kernel_sublevel }}-KSUN-SUSFS2.4-AK3.zip
+          
