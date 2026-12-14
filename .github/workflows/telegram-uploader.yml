@@ -30,17 +30,7 @@ jobs:
             exit 1
           fi
           FILE_NAME=$(basename "$ZIP_FILE")
-          CAPTION=$(cat << CAP
-🚀 <b>${FILE_NAME}</b>
-📱 <b>Device:</b> POCO F5 (<code>marble</code>) | GKI <code>android15-6.6</code>
-⚙️ <b>Core:</b> KernelSU-Next (<code>dev-susfs</code>) + SUSFS v2.4.0 Built-In
-⚡ <b>Tweaks:</b> TCP BBR + FQ + CAKE, Kyber & MQ-Deadline, LZ4/LZ4HC, Low-Latency WQ
-
-⚠️ <b>Wajib Sebelum & Sesudah Flash:</b>
-1. Backup partisi <code>boot_a</code> / <code>boot_b</code> terlebih dahulu.
-2. Matikan <b>Load SUSFS LKM</b> (Unload & OFF) di KSUN Manager sebelum aktifkan <code>.BRENE</code>.
-CAP
-)
+          CAPTION=$(printf '🚀 <b>%s</b>\n📱 <b>Device:</b> POCO F5 (<code>marble</code>) | GKI <code>android15-6.6</code>\n⚙️ <b>Core:</b> KernelSU-Next (<code>dev-susfs</code>) + SUSFS v2.4.0 Built-In\n⚡ <b>Tweaks:</b> TCP BBR + FQ + CAKE, Kyber & MQ-Deadline, LZ4/LZ4HC, Low-Latency WQ\n\n⚠️ <b>Wajib Sebelum & Sesudah Flash:</b>\n1. Backup partisi <code>boot_a</code> / <code>boot_b</code> terlebih dahulu.\n2. Matikan <b>Load SUSFS LKM</b> (Unload & OFF) di KSUN Manager sebelum aktifkan <code>.BRENE</code>.' "$FILE_NAME")
           curl -fSs -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
             -F "chat_id=${TELEGRAM_CHAT_ID}" \
             -F "document=@${ZIP_FILE}" \
